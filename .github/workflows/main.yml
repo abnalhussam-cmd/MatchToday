@@ -21,3 +21,4 @@ jobs:
           firebaseServiceAccount: '${{ secrets.MATCHTODAY }}'
           channelId: live
           projectId: mydatabeas
+          target: matchtoday-koora
