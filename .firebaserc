@@ -1,0 +1,14 @@
+{
+  "projects": {
+    "default": "mydatabeas"
+  },
+  "targets": {
+    "mydatabeas": {
+      "hosting": {
+        "matchtoday-koora": [
+          "matchtoday-koora"
+        ]
+      }
+    }
+  }
+}
