@@ -28,6 +28,14 @@
         .live-dot { animation: pulse-live 1.4s infinite ease-in-out; }
         .no-scrollbar::-webkit-scrollbar { display: none; }
         .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+        .team-name-display {
+            direction: rtl;
+            unicode-bidi: isolate;
+            text-align: right;
+            line-height: 1.5;
+            overflow-wrap: anywhere;
+        }
+
         .score-360-box {
             display: inline-flex;
             align-items: center;
@@ -452,7 +460,7 @@
                 <div class="grid grid-cols-3 items-center gap-2 text-center py-2">
                     <div class="flex flex-col items-center gap-2.5">
                         <div id="detailHomeLogo" class="scale-125"></div>
-                        <h3 id="detailHomeName" class="font-black text-base sm:text-xl text-white leading-snug">الفريق 1</h3>
+                        <h3 id="detailHomeName" dir="rtl" class="font-black text-base sm:text-xl text-white leading-snug">الفريق 1</h3>
                     </div>
 
                     <div class="flex flex-col items-center gap-2">
@@ -462,7 +470,7 @@
 
                     <div class="flex flex-col items-center gap-2.5">
                         <div id="detailAwayLogo" class="scale-125"></div>
-                        <h3 id="detailAwayName" class="font-black text-base sm:text-xl text-white leading-snug">الفريق 2</h3>
+                        <h3 id="detailAwayName" dir="rtl" class="font-black text-base sm:text-xl text-white leading-snug">الفريق 2</h3>
                     </div>
                 </div>
             </div>
@@ -1272,6 +1280,17 @@
             'CD Guadalajara':'غوادالاخارا','Cacereno':'كاثيرينيو','CP Cacereno':'كاثيرينيو','CP Cacereño':'كاثيرينيو',
             'UD Ibiza':'إيبيزا','UD Logrones':'لوغرونيس','UD Logroñés':'لوغرونيس','Barakaldo CF':'باراكالدو',
             'Arenas Club':'أريناس كلوب','Eldense':'إلدينسي','CD Eldense':'إلدينسي','Antequera CF':'أنتيكيرا',
+            'Atletico Paso':'أتلتيكو إل باسو','Atlético Paso':'أتلتيكو إل باسو',
+            'Real Jaen':'ريال خاين','Real Jaén':'ريال خاين','Real Jaen CF':'ريال خاين',
+            'Real Aviles':'ريال أفيليس','Real Avilés':'ريال أفيليس','Real Aviles Industrial':'ريال أفيليس',
+            'Malaga':'مالقا','Málaga':'مالقا','Malaga CF':'مالقا','CD Malaga':'مالقا',
+            'Amorebieta':'أموربييتا','SD Amorebieta':'أموربييتا',
+            'Ponferradina':'بونفيرادينا','SD Ponferradina':'بونفيرادينا',
+            'Gimnastic Tarragona':'خيمناستيك طركونة','Gimnàstic Tarragona':'خيمناستيك طركونة',
+            'Real Union':'ريال يونيون','Real Unión':'ريال يونيون',
+            'Lugo':'لوغو','CD Lugo':'لوغو','Rayo Majadahonda':'رايو ماخاداهوندا',
+            'CF Fuenlabrada':'فوئنلابرادا','Fuenlabrada':'فوئنلابرادا',
+
             // Saudi Arabia - King's Cup clubs and common provider-name variants
             'Al Jabalain':'الجبلين','Al-Jabalain':'الجبلين','Al Jabalain FC':'الجبلين',
             'Al Bukayriyah':'البكيرية','Al-Bukayriyah':'البكيرية','Al Bukayriyah FC':'البكيرية',
@@ -1496,15 +1515,28 @@
             const elapsed = ev?.time?.elapsed;
             const extra = ev?.time?.extra;
             const minute = elapsed == null ? '' : `${elapsed}${extra ? `+${extra}` : ''}'`;
-            const type = String(ev?.type || '').toLowerCase();
-            const detail = String(ev?.detail || '').toLowerCase();
-            let eventType = 'goal';
-            if (type === 'card') eventType = detail.includes('red') ? 'red' : 'yellow';
-            else if (type === 'subst') eventType = 'substitution';
-            else if (type === 'var') eventType = 'var';
-            else if (type === 'goal' && detail.includes('cancelled')) eventType = 'var';
-            else if (detail.includes('penalty')) eventType = detail.includes('missed') ? 'missedpenalty' : 'penalty';
-            else if (detail.includes('own goal')) eventType = 'owngoal';
+            const type = String(ev?.type || '').trim().toLowerCase();
+            const detail = String(ev?.detail || '').trim().toLowerCase();
+            const comments = String(ev?.comments || '').trim().toLowerCase();
+            const eventText = `${detail} ${comments}`;
+            let eventType = 'other';
+
+            // Cards are classified only when the provider explicitly labels the event as Card.
+            // A penalty detail must never fall through to the card renderer.
+            if (type === 'card') {
+                eventType = /red|second yellow|2nd yellow/.test(eventText) ? 'red' : 'yellow';
+            } else if (type === 'subst') {
+                eventType = 'substitution';
+            } else if (type === 'var') {
+                eventType = 'var';
+            } else if (/penalt/.test(eventText)) {
+                eventType = /missed|failed|saved|off target/.test(eventText) ? 'missedpenalty' : 'penalty';
+            } else if (/own goal/.test(eventText)) {
+                eventType = 'owngoal';
+            } else if (type === 'goal') {
+                eventType = /cancelled|disallowed/.test(eventText) ? 'var' : 'goal';
+            }
+
             return {
                 minute,
                 player: translatePlayerNameToArabic(ev?.player?.name || ev?.comments || 'حدث'),
@@ -1749,10 +1781,10 @@
         }
 
         function transliterateTeamNameToArabic(name) {
-            const words = String(name || '').trim().split(/\\s+/).filter(Boolean);
+            const words = String(name || '').trim().split(/\s+/).filter(Boolean);
             const wordMap = {
                 'fc':'','cf':'','afc':'','sc':'','ac':'','club':'','united':'يونايتد','city':'سيتي',
-                'real':'ريال','athletic':'أتلتيك','sporting':'سبورتينغ','saint':'سان','st.':'سان',
+                'real':'ريال','madrid':'مدريد','barcelona':'برشلونة','sevilla':'إشبيلية','valencia':'فالنسيا','atletico':'أتلتيكو','athletic':'أتلتيك','sporting':'سبورتينغ','saint':'سان','st.':'سان',
                 'de':'دي','la':'لا','the':'','and':'و','of':'',
                 'al':'ال','el':'ال','town':'تاون','rovers':'روفرز','wanderers':'واندررز'
             };
@@ -2126,13 +2158,16 @@
                 const playerName = translatePlayerNameToArabic(rawPlayerName);
                 const rawAssistName = d.athletesInvolved?.[1]?.displayName || '';
                 const assistName = rawAssistName ? translatePlayerNameToArabic(rawAssistName) : '';
-                let type = 'goal';
+                let type = 'other';
                 const typeText = String(d.type?.text || '').toLowerCase();
-                if (d.redCard || typeText.includes('red')) type = 'red';
-                else if (d.yellowCard || typeText.includes('yellow')) type = 'yellow';
-                else if (d.penaltyKick || typeText.includes('penalty')) type = 'penalty';
-                else if (d.ownGoal || typeText.includes('own')) type = 'owngoal';
-                return { minute: d.clock?.displayValue || '', player: playerName, assist: assistName, isHome: isHomeEv, type };
+                const eventText = `${typeText} ${String(d.text || '')} ${String(d.shortText || '')}`.toLowerCase();
+                // A penalty-kick event is not a dismissal. Handle it before card flags/text.
+                if (d.penaltyKick === true || eventText.includes('penalty')) type = 'penalty';
+                else if (d.redCard === true || typeText.includes('red card')) type = 'red';
+                else if (d.yellowCard === true || typeText.includes('yellow card')) type = 'yellow';
+                else if (d.ownGoal === true || eventText.includes('own goal')) type = 'owngoal';
+                else if (d.type?.id || typeText.includes('goal')) type = 'goal';
+                return { minute: d.clock?.displayValue || '', player: playerName, assist: assistName, isHome: isHomeEv, type, detail: d.shortText || d.text || typeText };
             });
 
             return {
@@ -2511,7 +2546,7 @@
                         <div onclick="openMatchDetails('${escapeAttr(m.id)}')"
                             class="px-3 sm:px-4 py-3 hover:bg-[#222227] transition cursor-pointer grid grid-cols-[1fr_auto_1fr] items-center gap-2">
                             <div class="flex items-center justify-end gap-2 min-w-0">
-                                <span class="text-xs sm:text-sm font-bold text-zinc-100 truncate text-left">${m.homeTeam}</span>
+                                <span class="team-name-display text-xs sm:text-sm font-bold text-zinc-100 truncate text-right">${m.homeTeam}</span>
                                 ${renderTeamLogoHtml(m.homeTeam, m.homeLogo, 'w-7 h-7 sm:w-8 sm:h-8', m.espnCode, m.homeId)}
                             </div>
 
@@ -2519,7 +2554,7 @@
 
                             <div class="flex items-center justify-start gap-2 min-w-0">
                                 ${renderTeamLogoHtml(m.awayTeam, m.awayLogo, 'w-7 h-7 sm:w-8 sm:h-8', m.espnCode, m.awayId)}
-                                <span class="text-xs sm:text-sm font-bold text-zinc-100 truncate text-right">${m.awayTeam}</span>
+                                <span class="team-name-display text-xs sm:text-sm font-bold text-zinc-100 truncate text-right">${m.awayTeam}</span>
                             </div>
                         </div>
                     `;
@@ -2640,14 +2675,18 @@
                     const eventLabel = ev.type === 'substitution' ? 'تبديل' : (ev.type === 'var' ? 'مراجعة تقنية الفيديو (VAR)' : 'ضربة جزاء ضائعة');
                     const eventExtra = ev.detail ? `<span class="block text-[10px] text-zinc-400 mt-1">${ev.detail}</span>` : '';
                     badgeHtml = `<div class="inline-flex flex-col gap-0.5 bg-[#242428] border border-zinc-700 text-zinc-100 font-bold text-xs px-3 py-1 rounded-xl"><span>${eventLabel}: ${ev.player}</span>${eventExtra}</div>`;
-                } else {
+                } else if (ev.type === 'red' || ev.type === 'yellow') {
                     const cardColor = ev.type === 'red' ? 'bg-red-500' : 'bg-amber-400';
+                    const cardLabel = ev.type === 'red' ? 'بطاقة حمراء' : 'بطاقة صفراء';
                     badgeHtml = `
-                        <div class="inline-flex items-center gap-1.5 bg-[#242428] border border-zinc-700 text-zinc-100 font-bold text-xs px-3 py-1 rounded-xl">
-                            <span class="w-2.5 h-3.5 rounded-sm ${cardColor} inline-block"></span>
-                            <span>${ev.player}</span>
+                        <div class="inline-flex flex-col items-center gap-1 bg-[#242428] border border-zinc-700 text-zinc-100 font-bold text-xs px-3 py-1 rounded-xl">
+                            <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-3.5 rounded-sm ${cardColor} inline-block"></span><span>${ev.player}</span></span>
+                            <span class="text-[10px] text-zinc-400">${cardLabel}</span>
                         </div>
                     `;
+                } else {
+                    const eventLabel = ev.detail || 'حدث المباراة';
+                    badgeHtml = `<div class="inline-flex flex-col bg-[#242428] border border-zinc-700 text-zinc-100 font-bold text-xs px-3 py-1 rounded-xl"><span>${ev.player}</span><span class="text-[10px] text-zinc-400">${eventLabel}</span></div>`;
                 }
 
                 return `
