@@ -2671,6 +2671,20 @@
             };
         }
 
+        // جلب قائمة المباريات الجارية مباشرة من نقطة live=all، بدل الاعتماد
+        // على قائمة مباريات التاريخ فقط؛ هذا مهم للمباريات العابرة لمنتصف الليل
+        // ولتحديث الحالة الحية حتى إذا لم تُرجع نقطة التاريخ حالة المباراة بشكل صحيح.
+        async function fetchApiSportsLiveMatches() {
+            const data = await fetchApiSportsJson(`/fixtures?live=all&timezone=${encodeURIComponent(APISPORTS_TIMEZONE)}`, 18000);
+            const rows = Array.isArray(data?.response) ? data.response : [];
+            return rows.map(parseApiSportsFixture).filter(Boolean).map(match => ({
+                ...match,
+                statusCategory: 'live',
+                statusText: match.statusText && match.statusText !== match.kickoffTime ? match.statusText : 'مباشر',
+                liveFeedConfirmed: true
+            }));
+        }
+
         async function fetchApiSportsMatchesForDate(dateStr) {
             const all = [];
             const maxPages = 50;
@@ -3226,13 +3240,18 @@
         function normalizeHistoricalLiveStatus(match) {
             if (!match) return match;
             normalizeCachedMatchTeams(match);
-            if (match.statusCategory !== 'live') return match;
-            const kickoffKey = getAdenDateKey(match.kickoffDate);
-            const todayKey = formatApiDate(getDateForOffset(0));
-            if (kickoffKey && kickoffKey < todayKey) {
-                return { ...match, statusCategory: 'finished', statusText: 'انتهت',
-                    statusWasStaleLive: true, originalLiveStatusCode: String(match.statusCode || ''),
-                    elapsed: 0, extra: 0 };
+            // لا نحكم بانتهاء المباراة من تاريخ انطلاقها فقط؛ فقد تبدأ قبل منتصف الليل
+            // وتستمر بعده. حالة المباراة النهائية يجب أن تأتي من حالة المصدر نفسه.
+            // استعد الحالات القديمة التي حوّلها الإصدار السابق إلى منتهية لمجرد تغيّر اليوم،
+            // ثم دع التحديث الحي من المصدر يؤكد إن كانت انتهت بالفعل.
+            if (match.statusWasStaleLive === true && match.originalLiveStatusCode) {
+                return {
+                    ...match,
+                    statusCategory: 'live',
+                    statusText: Number(match.elapsed || 0) > 0 ? `${Number(match.elapsed)}′` : 'مباشر',
+                    statusCode: String(match.originalLiveStatusCode),
+                    statusWasStaleLive: false
+                };
             }
             return match;
         }
@@ -3473,7 +3492,13 @@
                     events: mergedEvents
                 };
 
-                if (incomingConfirmedFinal && (!existingConfirmedFinal || (incomingHasScore && !existingHasScore))) {
+                // حالة LIVE الواردة من تحديث حديث تتغلب على حالة انتهت بالخطأ
+                // بسبب كاش قديم أو قاعدة تاريخ منتصف الليل.
+                if (m.statusCategory === 'live' && (m.liveFeedConfirmed === true || existing.statusWasStaleLive || !existingConfirmedFinal)) {
+                    // نتيجة live=all حديثة تتغلب على حالة منتهية محفوظة محلياً؛
+                    // المصدر المباشر هو المرجع لحالة المباراة الحالية.
+                    merged[duplicateIndex] = { ...existing, ...m, ...preservedMeta, statusWasStaleLive: false };
+                } else if (incomingConfirmedFinal && (!existingConfirmedFinal || (incomingHasScore && !existingHasScore))) {
                     merged[duplicateIndex] = { ...existing, ...m, ...preservedMeta, statusWasStaleLive: false };
                 } else if (existing.statusWasStaleLive && incomingHasScore && !m.statusWasStaleLive) {
                     merged[duplicateIndex] = { ...existing, ...m, ...preservedMeta, statusWasStaleLive: false };
@@ -3530,6 +3555,7 @@
 
             const promise = (async () => {
                 const apiSportsPromise = fetchApiSportsMatchesForDate(apiDateIso).catch(() => []);
+                const apiSportsLivePromise = fetchApiSportsLiveMatches().catch(() => []);
                 const rapidPromise = (async () => {
                     const all = [];
                     const maxPages = 50;
@@ -3556,6 +3582,7 @@
 
                 const usable = rows => Array.isArray(rows) && rows.length > 0;
                 const firstUsableFeed = Promise.any([
+                    apiSportsLivePromise.then(rows => usable(rows) ? rows : Promise.reject(new Error('No API-Sports live rows'))),
                     apiSportsPromise.then(rows => usable(rows) ? rows : Promise.reject(new Error('No API-Sports rows'))),
                     rapidPromise.then(rows => usable(rows) ? rows : Promise.reject(new Error('No RapidAPI rows')))
                 ]).catch(() => []);
@@ -3594,6 +3621,7 @@
                         safeRenderMatchesList();
                     }
                 };
+                apiSportsLivePromise.then(publishFastFeed).catch(() => {});
                 apiSportsPromise.then(publishFastFeed).catch(() => {});
                 rapidPromise.then(publishFastFeed).catch(() => {});
 
@@ -3658,6 +3686,7 @@
                     .catch(error => console.warn('Sportmonks fixtures source unavailable:', error));
 
                 await Promise.allSettled([
+                    apiSportsLivePromise,
                     apiSportsPromise,
                     rapidPromise,
                     espnSupplementalPromise,
