@@ -209,32 +209,90 @@
 
                     const baseUrl = window.location.href.split('#')[0].split('?')[0];
                     const scopeUrl = baseUrl.substring(0, baseUrl.lastIndexOf('/') + 1);
+                    const startUrl = baseUrl;
 
                     const manifest = {
-                        id: scopeUrl,
+                        id: scopeUrl || '/',
                         name: "MatchToday",
                         short_name: "MatchToday",
                         description: "نتائج ومواعيد المباريات لحظة بلحظة وترتيب البطولات",
-                        start_url: scopeUrl,
-                        scope: scopeUrl,
+                        start_url: startUrl,
+                        scope: scopeUrl || '/',
                         display: "standalone",
+                        display_override: ["standalone", "minimal-ui"],
                         orientation: "portrait",
                         background_color: "#121212",
                         theme_color: "#121212",
                         dir: "rtl",
                         lang: "ar",
+                        categories: ["sports", "news"],
                         icons: [
                             { src: png192, sizes: "192x192", type: "image/png", purpose: "any" },
-                            { src: png512, sizes: "512x512", type: "image/png", purpose: "any maskable" }
+                            { src: png192, sizes: "192x192", type: "image/png", purpose: "maskable" },
+                            { src: png512, sizes: "512x512", type: "image/png", purpose: "any" },
+                            { src: png512, sizes: "512x512", type: "image/png", purpose: "maskable" }
                         ]
                     };
 
-                    const blob = new Blob([JSON.stringify(manifest)], { type: 'application/manifest+json' });
                     const manifestLink = document.getElementById('dynamicManifestLink');
-                    if (manifestLink) manifestLink.href = URL.createObjectURL(blob);
+                    if (manifestLink) {
+                        manifestLink.href = 'data:application/manifest+json;charset=utf-8,' + encodeURIComponent(JSON.stringify(manifest));
+                    }
                 } catch (e) {}
             };
             img.src = svgUrl;
+        })();
+
+        (function registerMatchTodayServiceWorker() {
+            if (!('serviceWorker' in navigator)) return;
+            const isHttp = window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+            if (!isHttp) return;
+
+            const swCode = `
+                const CACHE_NAME = 'matchtoday-pwa-shell-v1';
+                self.addEventListener('install', (event) => {
+                    self.skipWaiting();
+                    event.waitUntil(
+                        caches.open(CACHE_NAME).then((cache) => cache.addAll(['./']).catch(() => {}))
+                    );
+                });
+                self.addEventListener('activate', (event) => {
+                    event.waitUntil(self.clients.claim());
+                });
+                self.addEventListener('fetch', (event) => {
+                    if (event.request.method !== 'GET') return;
+                    event.respondWith(
+                        fetch(event.request)
+                            .then((response) => {
+                                if (response && response.ok && event.request.url.startsWith(self.location.origin)) {
+                                    const copy = response.clone();
+                                    caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy)).catch(() => {});
+                                }
+                                return response;
+                            })
+                            .catch(() => caches.match(event.request))
+                    );
+                });
+            `;
+
+            window.addEventListener('load', async () => {
+                try {
+                    const swCheck = await fetch('./sw.js', { method: 'HEAD', cache: 'no-store' }).catch(() => null);
+                    if (swCheck && swCheck.ok) {
+                        const ct = (swCheck.headers.get('content-type') || '').toLowerCase();
+                        if (ct.includes('javascript') || ct.includes('ecmascript')) {
+                            await navigator.serviceWorker.register('./sw.js', { scope: './' });
+                            return;
+                        }
+                    }
+                } catch (e) {}
+
+                try {
+                    const swBlob = new Blob([swCode], { type: 'application/javascript' });
+                    const swUrl = URL.createObjectURL(swBlob);
+                    await navigator.serviceWorker.register(swUrl);
+                } catch (e) {}
+            });
         })();
 
         setTimeout(() => {
@@ -4754,35 +4812,68 @@
 
         let deferredInstallPrompt = null;
         function isStandaloneApp() {
-            return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+            return window.matchMedia('(display-mode: standalone)').matches ||
+                window.matchMedia('(display-mode: minimal-ui)').matches ||
+                window.navigator.standalone === true ||
+                document.referrer.startsWith('android-app://');
         }
         function isIosSafari() {
             const ua = window.navigator.userAgent || '';
             return /iPhone|iPad|iPod/i.test(ua) && !/CriOS|FxiOS|OPiOS/i.test(ua);
         }
+        function getPwaInstallBlockerReason() {
+            const proto = window.location.protocol;
+            const host = window.location.hostname;
+            const ua = window.navigator.userAgent || '';
+            if (isStandaloneApp()) return 'التطبيق مثبت ويعمل حالياً بوضع التطبيق المستقل.';
+            if (proto !== 'https:' && host !== 'localhost' && host !== '127.0.0.1') {
+                return `التطبيق مفتوح حالياً عبر رابط غير مدعوم للتثبيت (${proto}). يجب فتح رابط التطبيق عبر اتصال آمن HTTPS داخل متصفح Google Chrome ليتم تثبيته كتطبيق مستقل بدون علامة المتصفح.`;
+            }
+            if (!('serviceWorker' in navigator)) {
+                return 'المتصفح الحالي أو نافذة العرض الداخلية لا تدعم Service Worker المطلوب لتثبيت التطبيق المستقل. افتح الرابط في Google Chrome.';
+            }
+            if (/FBAN|FBAV|Instagram|Telegram|WhatsApp|Twitter|wv\)/i.test(ua)) {
+                return 'أنت تفتح الرابط داخل متصفح مدمج لتطبيق آخر (WebView). اضغط على قائمة الخيارات واختر «الفتح في Chrome» لتثبيت MatchToday كتطبيق مستقل.';
+            }
+            return '';
+        }
         function refreshInstallButtonVisibility() {
             const btn = document.getElementById('headerInstallBtn');
             if (!btn) return;
-            if (isStandaloneApp()) { btn.classList.add('hidden'); btn.classList.remove('flex'); return; }
-            if (deferredInstallPrompt || /Android|iPhone|iPad|iPod/i.test(window.navigator.userAgent || '')) {
-                btn.classList.remove('hidden'); btn.classList.add('flex');
+            if (isStandaloneApp()) {
+                btn.classList.add('hidden');
+                btn.classList.remove('flex');
+                return;
+            }
+            if (deferredInstallPrompt || isIosSafari()) {
+                btn.classList.remove('hidden');
+                btn.classList.add('flex');
+            } else {
+                btn.classList.add('hidden');
+                btn.classList.remove('flex');
             }
         }
         function openInstallGuideModal() {
             const modal = document.getElementById('installGuideModal');
             const stepsEl = document.getElementById('installGuideSteps');
             if (!modal || !stepsEl) return;
+            const blockerReason = getPwaInstallBlockerReason();
             if (isIosSafari()) {
                 stepsEl.innerHTML = `
                     <div class="p-3 rounded-xl bg-zinc-900 border border-zinc-800">1. اضغط على زر المشاركة <i class="fa-solid fa-arrow-up-from-bracket text-sky-400 mx-1"></i> في أسفل أو أعلى Safari.</div>
                     <div class="p-3 rounded-xl bg-zinc-900 border border-zinc-800">2. اختر <strong>إضافة إلى الشاشة الرئيسية (Add to Home Screen)</strong>.</div>
                     <div class="p-3 rounded-xl bg-zinc-900 border border-zinc-800">3. اضغط <strong>إضافة</strong> لتثبيت MatchToday كأيقونة مستقلة.</div>
                 `;
+            } else if (blockerReason) {
+                stepsEl.innerHTML = `
+                    <div class="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 font-bold">${escapeHtml(blockerReason)}</div>
+                    <div class="p-3 rounded-xl bg-zinc-900 border border-zinc-800">بعد فتح الرابط الرسمي في <strong>Google Chrome</strong>، سيظهر زر <strong>تثبيت</strong> لتثبيت التطبيق كـ Standalone PWA بأيقونته الأصلية دون علامة Chrome.</div>
+                `;
             } else {
                 stepsEl.innerHTML = `
-                    <div class="p-3 rounded-xl bg-zinc-900 border border-zinc-800">1. افتح قائمة المتصفح <i class="fa-solid fa-ellipsis-vertical text-sky-400 mx-1"></i> في أعلى الشاشة.</div>
-                    <div class="p-3 rounded-xl bg-zinc-900 border border-zinc-800">2. اختر <strong>تثبيت التطبيق (Install app)</strong> أو <strong>إضافة إلى الشاشة الرئيسية</strong>.</div>
-                    <div class="p-3 rounded-xl bg-zinc-900 border border-zinc-800">3. إذا كان التطبيق مفتوحاً داخل عارض ملفات محلي (مثل <code class="text-sky-300">content://</code>)، افتحه في Chrome أولاً ثم ثبّته.</div>
+                    <div class="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 font-bold">نافذة التثبيت التلقائية غير جاهزة بعد في هذه الجلسة (قد يكون التطبيق مثبتاً مسبقاً أو ما زال المتصفح يتحقق من ملفات PWA).</div>
+                    <div class="p-3 rounded-xl bg-zinc-900 border border-zinc-800">1. افتح قائمة متصفح <strong>Chrome</strong> <i class="fa-solid fa-ellipsis-vertical text-sky-400 mx-1"></i> في أعلى الشاشة.</div>
+                    <div class="p-3 rounded-xl bg-zinc-900 border border-zinc-800">2. اختر <strong>تثبيت التطبيق (Install app)</strong> (وليس مجرد اختصار) ليظهر بأيقونة MatchToday المستقلة بدون شعار المتصفح.</div>
                 `;
             }
             modal.classList.remove('hidden');
@@ -4793,22 +4884,45 @@
             if (modal) { modal.classList.add('hidden'); modal.classList.remove('flex'); }
         }
         async function triggerAppInstall() {
+            if (isStandaloneApp()) {
+                refreshInstallButtonVisibility();
+                return;
+            }
             if (deferredInstallPrompt) {
                 try {
-                    deferredInstallPrompt.prompt();
+                    await deferredInstallPrompt.prompt();
                     const choice = await deferredInstallPrompt.userChoice;
                     if (choice && choice.outcome === 'accepted') {
-                        showToast('تم بدء تثبيت تطبيق MatchToday');
                         deferredInstallPrompt = null;
                         refreshInstallButtonVisibility();
+                        showToast('جاري تثبيت MatchToday كتطبيق مستقل...');
+                    } else {
+                        showToast('تم إلغاء نافذة التثبيت');
                     }
                     return;
-                } catch (e) {}
+                } catch (e) {
+                    deferredInstallPrompt = null;
+                    refreshInstallButtonVisibility();
+                }
             }
             openInstallGuideModal();
         }
-        window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); deferredInstallPrompt = e; refreshInstallButtonVisibility(); });
-        window.addEventListener('appinstalled', () => { deferredInstallPrompt = null; refreshInstallButtonVisibility(); showToast('تم تثبيت MatchToday بنجاح'); });
+        window.addEventListener('beforeinstallprompt', (e) => {
+            e.preventDefault();
+            deferredInstallPrompt = e;
+            refreshInstallButtonVisibility();
+        });
+        window.addEventListener('appinstalled', () => {
+            deferredInstallPrompt = null;
+            refreshInstallButtonVisibility();
+            showToast('تم تثبيت MatchToday كتطبيق مستقل بنجاح');
+        });
+        if (window.matchMedia) {
+            const standaloneMq = window.matchMedia('(display-mode: standalone)');
+            if (standaloneMq && typeof standaloneMq.addEventListener === 'function') {
+                standaloneMq.addEventListener('change', refreshInstallButtonVisibility);
+            }
+        }
 
         let lastLiveAutoRefreshAt = 0;
         let lastKnownAdenDateKey = '';
