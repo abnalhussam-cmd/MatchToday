@@ -632,7 +632,7 @@
         const DAY_CACHE_TTL_MS = 60 * 1000;
         const dayCacheMeta = {};
         const MATCHTODAY_API_PROXY = 'https://matchtoday-api.abnalhussam.workers.dev';
-        const SPORTMONKS_CLOUDFLARE_PROXY = '';
+        const SPORTMONKS_CLOUDFLARE_PROXY = 'https://matchtoday-sportmonks.abnalhussam.workers.dev';
         const APISPORTS_TIMEZONE = 'Asia/Aden';
 
         function parseKickoffTimestamp(rawValue) {
@@ -2359,11 +2359,13 @@
         async function fetchSportmonksJson(endpointWithQuery, timeoutMs = 12000) {
             const path = endpointWithQuery.startsWith('/') ? endpointWithQuery : `/${endpointWithQuery}`;
             const targets = [];
+            // The dedicated Sportmonks Worker accepts the original Sportmonks API path.
+            // Keep the existing proxy fallbacks for deployments that still use them.
+            if (SPORTMONKS_CLOUDFLARE_PROXY) targets.push(`${SPORTMONKS_CLOUDFLARE_PROXY.replace(/\/$/, '')}/v3${path}`);
             if (hasRapidApiProxy()) targets.push(buildProxyUrl('sportmonks', path));
             if (location.hostname.endsWith('.netlify.app') || !location.hostname.endsWith('.pages.dev')) {
                 targets.push(`/.netlify/functions/sportmonks?path=${encodeURIComponent(path)}`);
             }
-            if (SPORTMONKS_CLOUDFLARE_PROXY) targets.push(`${SPORTMONKS_CLOUDFLARE_PROXY.replace(/\/$/, '')}?path=${encodeURIComponent(path)}`);
             for (const target of targets) {
                 const controller = new AbortController();
                 const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -2453,19 +2455,36 @@
             return all;
         }
 
+        async function fetchAllSportmonksPages(endpoint, timeoutMs = 12000, maxPages = 60) {
+            const all = [];
+            const seenPageKeys = new Set();
+            for (let page = 1; page <= maxPages; page++) {
+                const separator = endpoint.includes('?') ? '&' : '?';
+                const pageUrl = `${endpoint}${separator}page=${page}`;
+                if (seenPageKeys.has(pageUrl)) break;
+                seenPageKeys.add(pageUrl);
+                const data = await fetchSportmonksJson(pageUrl, timeoutMs);
+                if (!data || !Array.isArray(data.data)) break;
+                const rows = data.data;
+                all.push(...rows);
+                const pagination = data.pagination || data.meta?.pagination || {};
+                const currentPage = Number(pagination.current_page || pagination.currentPage || page);
+                const lastPage = Number(pagination.last_page || pagination.lastPage || 0);
+                const nextPage = pagination.next_page;
+                const hasMore = pagination.has_more === true ||
+                    (lastPage > 0 && currentPage < lastPage) ||
+                    (typeof nextPage === 'string' && nextPage.length > 0) ||
+                    (typeof nextPage === 'number' && nextPage > currentPage);
+                if (!rows.length || !hasMore) break;
+            }
+            return all;
+        }
+
         async function fetchSportmonksSeasons() {
             if (sportmonksSeasonsCache && Date.now() - sportmonksSeasonsCacheAt < 12 * 60 * 60 * 1000) return sportmonksSeasonsCache;
             if (sportmonksSeasonsPromise) return sportmonksSeasonsPromise;
             sportmonksSeasonsPromise = (async () => {
-                const all = [];
-                for (let page = 1; page <= 30; page++) {
-                    const result = await fetchSportmonksJson(`/football/seasons?include=league&per_page=50&page=${page}&order=desc`, 12000);
-                    const rows = Array.isArray(result?.data) ? result.data : [];
-                    all.push(...rows);
-                    const pagination = result?.pagination || result?.meta?.pagination || {};
-                    const hasMore = pagination.has_more === true || (Number(pagination.current_page) && Number(pagination.last_page) && Number(pagination.current_page) < Number(pagination.last_page));
-                    if (!rows.length || (!hasMore && rows.length < 50)) break;
-                }
+                const all = await fetchAllSportmonksPages('/football/seasons?include=league&per_page=50&order=desc', 12000, 30);
                 if (all.length) {
                     sportmonksSeasonsCache = all;
                     sportmonksSeasonsCacheAt = Date.now();
@@ -2484,24 +2503,43 @@
 
         function normalizeCompetitionName(value) {
             return String(value || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-                .replace(/&/g, 'and').replace(/[^a-z0-9\u0600-\u06ff]+/g, ' ').trim().replace(/\s+/g, ' ');
+                .replace(/&/g, ' and ').replace(/\b(fc|cf|sc|ac|as|afc|club|football|league|liga|division)\b/g, ' ')
+                .replace(/[^a-z0-9\u0600-\u06ff]+/g, ' ').trim().replace(/\s+/g, ' ');
         }
 
         function findSportmonksSeason(seasons, match) {
-            const wantedName = normalizeCompetitionName(match?.apiSportsLeagueName || match?.league || match?.competitionName || '');
+            const rawNames = [match?.apiSportsLeagueName, match?.league, match?.competitionName]
+                .map(normalizeCompetitionName).filter(Boolean);
+            if (!rawNames.length) return null;
+            const wantedName = rawNames[0];
             const matchDate = new Date(match?.kickoffDate || match?.date || Date.now());
-            const matchYear = Number(match?.apiSportsSeason || (Number.isNaN(matchDate.getTime()) ? new Date().getFullYear() : matchDate.getFullYear()));
+            const validMatchDate = !Number.isNaN(matchDate.getTime());
+            const matchYear = Number(match?.apiSportsSeason || (validMatchDate ? matchDate.getFullYear() : new Date().getFullYear()));
             const candidates = (seasons || []).map(season => {
                 const league = sportmonksRelation(season.league || season.league_data);
-                const leagueName = normalizeCompetitionName(league.name || season.league_name || '');
-                const seasonName = String(season.name || '');
+                const names = [league.name, season.league_name, season.name].map(normalizeCompetitionName).filter(Boolean);
+                const leagueName = names[0] || '';
+                let nameScore = 0;
+                for (const wanted of rawNames) for (const candidate of names) {
+                    if (candidate === wanted) nameScore = Math.max(nameScore, 100);
+                    else if (candidate.length >= 5 && wanted.length >= 5 && (candidate.includes(wanted) || wanted.includes(candidate))) nameScore = Math.max(nameScore, 80);
+                    else {
+                        const a = new Set(candidate.split(' '));
+                        const b = new Set(wanted.split(' '));
+                        const common = [...a].filter(token => token.length > 2 && b.has(token)).length;
+                        const denominator = Math.max(1, Math.min([...a].filter(x => x.length > 2).length, [...b].filter(x => x.length > 2).length));
+                        if (common >= 2 && common / denominator >= 0.75) nameScore = Math.max(nameScore, 65);
+                    }
+                }
                 const start = Date.parse(season.start || season.start_date || '');
                 const end = Date.parse(season.end || season.end_date || '');
-                const nameMatch = wantedName && leagueName && (leagueName === wantedName || leagueName.includes(wantedName) || wantedName.includes(leagueName));
-                const dateMatch = (!Number.isNaN(start) && !Number.isNaN(end) && matchDate >= start && matchDate <= end) || seasonName.includes(String(matchYear));
-                return { season, nameMatch, dateMatch, leagueName };
-            }).filter(item => item.nameMatch);
-            candidates.sort((a, b) => Number(b.dateMatch) - Number(a.dateMatch));
+                const inDateRange = validMatchDate && Number.isFinite(start) && Number.isFinite(end) && matchDate.getTime() >= start && matchDate.getTime() <= end + 86400000;
+                const seasonYearMatch = String(season.name || '').includes(String(matchYear)) ||
+                    (Number.isFinite(start) && new Date(start).getFullYear() === matchYear);
+                const dateScore = inDateRange ? 30 : (seasonYearMatch ? 15 : 0);
+                return { season, score: nameScore + dateScore, nameScore, inDateRange, seasonYearMatch, leagueName };
+            }).filter(item => item.nameScore >= 65);
+            candidates.sort((a, b) => b.score - a.score);
             return candidates[0]?.season || null;
         }
 
@@ -2533,14 +2571,14 @@
             if (!selectedSeason?.id) return null;
             const seasonId = encodeURIComponent(selectedSeason.id);
             const base = `/football/topscorers/seasons/${seasonId}?include=player;participant;type&order=desc&per_page=25`;
-            const [goalsData, assistsData] = await Promise.all([
-                fetchSportmonksJson(`${base}&filters=seasonTopscorerTypes:208`, 12000),
-                fetchSportmonksJson(`${base}&filters=seasonTopscorerTypes:209`, 12000)
+            const [scorerRows, assistRows] = await Promise.all([
+                fetchAllSportmonksPages(`${base}&filters=seasonTopscorerTypes:208`, 12000, 20),
+                fetchAllSportmonksPages(`${base}&filters=seasonTopscorerTypes:209`, 12000, 20)
             ]);
-            if (!Array.isArray(goalsData?.data) && !Array.isArray(assistsData?.data)) return null;
+            if (!scorerRows.length && !assistRows.length) return null;
             return {
-                scorers: normalizeSportmonksLeaderRows(goalsData?.data),
-                assists: normalizeSportmonksLeaderRows(assistsData?.data),
+                scorers: normalizeSportmonksLeaderRows(scorerRows),
+                assists: normalizeSportmonksLeaderRows(assistRows),
                 unavailable: false,
                 season: selectedSeason.name || selectedSeason.id,
                 provider: 'Sportmonks'
@@ -3044,11 +3082,11 @@
 
         async function indexEspnLeagueTeamsLogos(espnCode) {
             if (!espnCode || !espnCode.includes('.') || loadedLeagueTeamsIndex.has(espnCode)) return;
-            loadedLeagueTeamsIndex.add(espnCode);
             try {
                 const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/${espnCode}/teams?limit=200`;
                 const data = await fetchJsonResilient(url, 7000);
                 const teamsWrap = data?.sports?.[0]?.leagues?.[0]?.teams || [];
+                if (!Array.isArray(teamsWrap) || !teamsWrap.length) return;
                 teamsWrap.forEach(item => {
                     const tm = item.team || item;
                     const tmId = String(tm.id || '').trim();
@@ -3062,6 +3100,7 @@
                         });
                     }
                 });
+                loadedLeagueTeamsIndex.add(espnCode);
                 saveOfficialLogoCache();
             } catch (e) { loadedLeagueTeamsIndex.delete(espnCode); }
         }
@@ -4320,18 +4359,27 @@
         }
 
         async function fetchLeagueLeaders(match) {
-            if (!hasRapidApiProxy()) return { scorers: [], assists: [], unavailable: true };
+            if (!SPORTMONKS_CLOUDFLARE_PROXY && !hasRapidApiProxy()) return { scorers: [], assists: [], unavailable: true };
             const competitionKey = String(match?.apiSportsLeagueId || match?.apiSportsLeagueName || match?.league || 'unknown');
             const yearKey = String(match?.apiSportsSeason || new Date(match?.kickoffDate || Date.now()).getFullYear());
             const cacheKey = `sportmonks_${competitionKey}_${yearKey}`;
             const cached = leagueLeadersCache[cacheKey];
             if (cached && Date.now() - cached.savedAt < 12 * 60 * 60 * 1000) return cached.data;
+            try {
+                const stored = JSON.parse(localStorage.getItem(`mt_leaders_${cacheKey}`) || 'null');
+                if (stored?.savedAt && Date.now() - stored.savedAt < 12 * 60 * 60 * 1000 && stored.data) {
+                    leagueLeadersCache[cacheKey] = stored;
+                    return stored.data;
+                }
+            } catch (e) { }
 
             let data = null;
             try { data = await fetchSportmonksLeagueLeaders(match); }
             catch (error) { console.warn('Sportmonks leaders unavailable:', error); }
             if (data) {
-                leagueLeadersCache[cacheKey] = { savedAt: Date.now(), data };
+                const cacheRecord = { savedAt: Date.now(), data };
+                leagueLeadersCache[cacheKey] = cacheRecord;
+                try { localStorage.setItem(`mt_leaders_${cacheKey}`, JSON.stringify(cacheRecord)); } catch (e) { }
                 return data;
             }
 
@@ -4975,6 +5023,7 @@
             loadOfficialLogoCache();
             hydrateCrestsFromIndexedDB();
             seedPredefinedCrestsToCache();
+            scheduleAfricanCrestsIndexing();
             updateDateTabsUI();
             refreshInstallButtonVisibility();
             loadActiveMatches(false);
