@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#080d18">
+  <title>إدارة MatchToday</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&display=swap" rel="stylesheet">
+  <style>
+    *{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 50% -10%,#12304b 0,transparent 45%),#080d18;color:#f8fafc;font-family:Cairo,Arial,sans-serif;padding:22px}
+    .wrap{max-width:680px;margin:auto}.top{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:10px 0 24px}
+    h1{font-size:24px;margin:0;font-weight:900}.sub{color:#94a3b8;font-size:13px;margin-top:4px}
+    .panel{background:#111c2e;border:1px solid #26364d;border-radius:20px;padding:20px;margin:14px 0;box-shadow:0 14px 35px #0004}
+    h2{font-size:17px;margin:0 0 16px}.field{display:block;margin:13px 0}.field span{display:block;color:#cbd5e1;font-size:13px;margin-bottom:7px}
+    input[type=email],input[type=password],textarea{width:100%;background:#081321;color:#fff;border:1px solid #334155;border-radius:12px;padding:13px;font:inherit;outline:none}
+    textarea{min-height:105px;resize:vertical}.check{display:flex;align-items:center;gap:11px;padding:13px 0;color:#e2e8f0}.check input{width:19px;height:19px;accent-color:#0ea5e9}
+    button{border:0;border-radius:12px;padding:12px 18px;background:#0ea5e9;color:#03111d;font:800 14px Cairo;cursor:pointer}
+    button.secondary{background:#26364d;color:#e2e8f0}button.danger{background:#7f1d1d;color:#fff}
+    .actions{display:flex;gap:10px;flex-wrap:wrap}.hidden{display:none!important}.status{padding:11px 13px;border-radius:11px;background:#17263a;color:#bae6fd;font-size:13px;margin:12px 0}
+    .muted{color:#94a3b8;font-size:12px;line-height:1.8}.bar{height:1px;background:#29384d;margin:16px 0}
+    @media(max-width:480px){body{padding:14px}.panel{padding:16px}h1{font-size:21px}}
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top"><div><h1>MatchToday <span style="color:#38bdf8">إدارة</span></h1><div class="sub">لوحة التحكم الرسمية للتطبيق</div></div><a href="./" style="color:#7dd3fc;text-decoration:none;font-size:13px">العودة للتطبيق</a></header>
+  <div id="status" class="status" role="status">جارٍ تهيئة الاتصال الآمن…</div>
+  <section id="loginPanel" class="panel hidden">
+    <h2>تسجيل دخول المدير</h2>
+    <form id="loginForm">
+      <label class="field"><span>البريد الإلكتروني</span><input id="email" type="email" autocomplete="username" required></label>
+      <label class="field"><span>كلمة المرور</span><input id="password" type="password" autocomplete="current-password" required></label>
+      <button type="submit">دخول لوحة الإدارة</button>
+    </form>
+    <p class="muted">الدخول مخصص لحساب المدير المعتمد فقط. لا تشارك كلمة المرور مع أي شخص.</p>
+  </section>
+  <section id="dashboard" class="hidden">
+    <div class="panel">
+      <div class="top" style="margin:0"><div><h2 style="margin:0">إعدادات التطبيق</h2><div id="signedIn" class="sub"></div></div><button id="logout" class="secondary" type="button">تسجيل الخروج</button></div>
+      <div class="bar"></div>
+      <label class="check"><input id="maintenanceEnabled" type="checkbox"><strong>تفعيل وضع الصيانة</strong></label>
+      <label class="field"><span>رسالة الصيانة التي ستظهر للزوار</span><textarea id="maintenanceMessage" maxlength="500">التطبيق تحت الصيانة حاليًا. يرجى المحاولة لاحقًا.</textarea></label>
+      <div class="bar"></div>
+      <label class="check"><input id="announcementEnabled" type="checkbox"><strong>تفعيل إعلان داخل التطبيق</strong></label>
+      <label class="field"><span>نص الإعلان</span><textarea id="announcementMessage" maxlength="1000" placeholder="اكتب الإعلان هنا…"></textarea></label>
+      <div class="actions"><button id="save" type="button">حفظ الإعدادات</button><button id="reload" type="button" class="secondary">إعادة تحميل الإعدادات</button></div>
+      <p class="muted">يتم حفظ الإعدادات في Firestore داخل app_config / main. لن يتغير التطبيق المنشور حتى نربط هذه الإعدادات بواجهة التطبيق في خطوة منفصلة.</p>
+    </div>
+  </section>
+</div>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+<script>
+(() => {
+  'use strict';
+  const ADMIN_EMAIL = 'abnalhussam@gmail.com';
+  const firebaseConfig = {
+    apiKey: 'AIzaSyD17vsVqjRfSOyDYT3JEhdt-myM3iBwFAU',
+    authDomain: 'mydatabeas.firebaseapp.com',
+    projectId: 'mydatabeas',
+    storageBucket: 'mydatabeas.firebasestorage.app',
+    messagingSenderId: '1016808736623',
+    appId: '1:1016808736623:web:f13a62ce8e6bd3c8038a9a',
+    measurementId: 'G-7GF9P4G577'
+  };
+  const $ = id => document.getElementById(id);
+  const status = message => { $('status').textContent = message; };
+  const loginPanel = $('loginPanel'), dashboard = $('dashboard');
+  let auth, db, configRef;
+  function showLogin(){loginPanel.classList.remove('hidden');dashboard.classList.add('hidden');}
+  function showDashboard(user){loginPanel.classList.add('hidden');dashboard.classList.remove('hidden');$('signedIn').textContent='تم تسجيل الدخول: '+user.email;}
+  function errorText(error){
+    const map={
+      'auth/invalid-credential':'البريد أو كلمة المرور غير صحيحة.',
+      'auth/user-not-found':'الحساب غير موجود.',
+      'auth/wrong-password':'كلمة المرور غير صحيحة.',
+      'auth/too-many-requests':'محاولات كثيرة. انتظر قليلًا ثم حاول مجددًا.',
+      'auth/network-request-failed':'تعذر الاتصال. تحقق من الإنترنت.',
+      'permission-denied':'قواعد Firestore لا تسمح بهذه العملية. تحقق من نشر قواعد الحماية.',
+      'unavailable':'خدمة Firestore غير متاحة حاليًا. تحقق من إنشاء قاعدة البيانات والاتصال.'
+    };
+    return map[error.code] || 'تعذر إكمال العملية: '+(error.message||'خطأ غير معروف');
+  }
+  async function loadSettings(){
+    status('جارٍ تحميل إعدادات التطبيق…');
+    const snap=await configRef.get();
+    const data=snap.exists?snap.data():{};
+    $('maintenanceEnabled').checked=data.maintenanceEnabled===true;
+    $('maintenanceMessage').value=typeof data.maintenanceMessage==='string'?data.maintenanceMessage:'التطبيق تحت الصيانة حاليًا. يرجى المحاولة لاحقًا.';
+    $('announcementEnabled').checked=data.announcementEnabled===true;
+    $('announcementMessage').value=typeof data.announcementMessage==='string'?data.announcementMessage:'';
+    status(snap.exists?'تم تحميل الإعدادات.':'لا يوجد مستند إعدادات بعد؛ يمكنك حفظ الإعدادات لإنشائه.');
+  }
+  $('loginForm').addEventListener('submit',async e=>{
+    e.preventDefault();status('جارٍ التحقق من بيانات الدخول…');
+    try{await auth.signInWithEmailAndPassword($('email').value.trim(),$('password').value);$('password').value='';}
+    catch(error){status(errorText(error));}
+  });
+  $('logout').addEventListener('click',()=>auth.signOut());
+  $('reload').addEventListener('click',async()=>{try{await loadSettings();}catch(e){status(errorText(e));}});
+  $('save').addEventListener('click',async()=>{
+    const button=$('save');button.disabled=true;button.textContent='جارٍ الحفظ…';
+    try{
+      await configRef.set({
+        maintenanceEnabled:$('maintenanceEnabled').checked,
+        maintenanceMessage:$('maintenanceMessage').value.trim(),
+        announcementEnabled:$('announcementEnabled').checked,
+        announcementMessage:$('announcementMessage').value.trim(),
+        updatedAt:firebase.firestore.FieldValue.serverTimestamp(),
+        updatedBy:auth.currentUser.email
+      },{merge:true});
+      status('تم حفظ الإعدادات بنجاح.');
+    }catch(error){status(errorText(error));}
+    finally{button.disabled=false;button.textContent='حفظ الإعدادات';}
+  });
+  try{
+    firebase.initializeApp(firebaseConfig);
+    auth=firebase.auth();db=firebase.firestore();configRef=db.collection('app_config').doc('main');
+    $('status').textContent='تم تهيئة Firebase. تحقق من حساب المدير…';
+    auth.onAuthStateChanged(async user=>{
+      if(!user){showLogin();status('سجّل الدخول بحساب المدير.');return;}
+      if((user.email||'').toLowerCase()!==ADMIN_EMAIL||!user.emailVerified){
+        await auth.signOut();showLogin();status('هذا الحساب غير مخول. يجب استخدام بريد المدير وتأكيده أولًا.');return;
+      }
+      showDashboard(user);
+      try{await loadSettings();}catch(error){status(errorText(error));}
+    });
+  }catch(error){showLogin();status('تعذر تهيئة Firebase. تحقق من إعدادات المشروع والاتصال.');}
+})();
+</script>
+</body>
+</html>
