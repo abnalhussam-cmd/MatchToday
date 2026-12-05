@@ -19,7 +19,7 @@
     button.secondary{background:#26364d;color:#e2e8f0}button.danger{background:#7f1d1d;color:#fff}
     .actions{display:flex;gap:10px;flex-wrap:wrap}.hidden{display:none!important}.status{padding:11px 13px;border-radius:11px;background:#17263a;color:#bae6fd;font-size:13px;margin:12px 0}
     .muted{color:#94a3b8;font-size:12px;line-height:1.8}.bar{height:1px;background:#29384d;margin:16px 0}
-    @media(max-width:480px){body{padding:14px}.panel{padding:16px}h1{font-size:21px}}
+    .club-form{display:grid;grid-template-columns:1fr 1fr;gap:10px}.club-form .wide{grid-column:1/-1}.club-list{display:grid;gap:9px}.club-row{display:flex;align-items:center;gap:10px;background:#081321;border:1px solid #29384d;border-radius:12px;padding:10px}.club-logo{width:42px;height:42px;object-fit:contain;background:#fff;border-radius:9px;padding:4px;flex:none}.club-info{min-width:0;flex:1}.club-info strong{display:block;overflow-wrap:anywhere}.club-info small{color:#94a3b8;overflow-wrap:anywhere}.club-actions{display:flex;gap:6px;flex-wrap:wrap}.club-actions button{padding:7px 10px;font-size:12px}.empty{color:#94a3b8;text-align:center;padding:18px;border:1px dashed #334155;border-radius:12px}@media(max-width:480px){body{padding:14px}.panel{padding:16px}h1{font-size:21px}.club-form{grid-template-columns:1fr}.club-form .wide{grid-column:auto}.club-row{align-items:flex-start}.club-actions{flex-direction:column}}
   </style>
 </head>
 <body>
@@ -46,6 +46,23 @@
       <label class="field"><span>نص الإعلان</span><textarea id="announcementMessage" maxlength="1000" placeholder="اكتب الإعلان هنا…"></textarea></label>
       <div class="actions"><button id="save" type="button">حفظ الإعدادات</button><button id="reload" type="button" class="secondary">إعادة تحميل الإعدادات</button></div>
       <p class="muted">يتم حفظ الإعدادات في Firestore داخل app_config / main. لن يتغير التطبيق المنشور حتى نربط هذه الإعدادات بواجهة التطبيق في خطوة منفصلة.</p>
+    </div>
+    <div class="panel">
+      <h2>إدارة الأندية</h2>
+      <p class="muted">أضف سجل النادي أو عدّل اسمه وشعاره. تُحفظ هذه السجلات كبيانات إدارية منفصلة، ولن تغيّر أسماء أو شعارات المباريات المعروضة حتى نربطها بواجهة التطبيق في خطوة لاحقة.</p>
+      <form id="clubForm">
+        <div class="club-form">
+          <label class="field"><span>معرّف النادي (ID)</span><input id="clubId" type="text" required maxlength="80" placeholder="مثال: 123"></label>
+          <label class="field"><span>اسم النادي</span><input id="clubName" type="text" required maxlength="100" placeholder="اسم النادي"></label>
+          <label class="field wide"><span>رابط شعار النادي (اختياري)</span><input id="clubLogo" type="url" maxlength="1000" placeholder="https://..."></label>
+        </div>
+        <div class="actions"><button id="clubSubmit" type="submit">إضافة النادي</button><button id="clubCancel" type="button" class="secondary hidden">إلغاء التعديل</button></div>
+      </form>
+      <div class="bar"></div>
+      <div id="clubList" class="club-list"><div class="empty">لا توجد أندية محفوظة بعد.</div></div>
+      <div class="bar"></div>
+      <div class="actions"><button id="saveClubs" type="button">حفظ قائمة الأندية</button></div>
+      <p id="clubCount" class="muted">عدد الأندية: 0</p>
     </div>
   </section>
 </div>
@@ -83,6 +100,52 @@
     };
     return map[error.code] || 'تعذر إكمال العملية: '+(error.message||'خطأ غير معروف');
   }
+  let clubs = [];
+  let editingClubId = null;
+  function resetClubForm(){
+    editingClubId=null;$('clubForm').reset();$('clubId').disabled=false;
+    $('clubSubmit').textContent='إضافة النادي';$('clubCancel').classList.add('hidden');
+  }
+  function renderClubs(){
+    const list=$('clubList');list.replaceChildren();
+    $('clubCount').textContent='عدد الأندية: '+clubs.length;
+    if(!clubs.length){const empty=document.createElement('div');empty.className='empty';empty.textContent='لا توجد أندية محفوظة بعد.';list.appendChild(empty);return;}
+    clubs.forEach(club=>{
+      const row=document.createElement('div');row.className='club-row';
+      if(club.logo){const img=document.createElement('img');img.className='club-logo';img.alt='شعار '+club.name;img.src=club.logo;img.onerror=()=>{img.removeAttribute('src');img.alt='تعذر تحميل الشعار';};row.appendChild(img);}
+      const info=document.createElement('div');info.className='club-info';
+      const name=document.createElement('strong');name.textContent=club.name;
+      const id=document.createElement('small');id.textContent='ID: '+club.id;
+      info.append(name,id);row.appendChild(info);
+      const actions=document.createElement('div');actions.className='club-actions';
+      const edit=document.createElement('button');edit.type='button';edit.className='secondary';edit.textContent='تعديل';
+      edit.addEventListener('click',()=>{editingClubId=club.id;$('clubId').value=club.id;$('clubId').disabled=true;$('clubName').value=club.name;$('clubLogo').value=club.logo||'';$('clubSubmit').textContent='تحديث النادي';$('clubCancel').classList.remove('hidden');$('clubName').focus();});
+      const del=document.createElement('button');del.type='button';del.className='danger';del.textContent='حذف';
+      del.addEventListener('click',()=>{clubs=clubs.filter(item=>item.id!==club.id);if(editingClubId===club.id)resetClubForm();renderClubs();});
+      actions.append(edit,del);row.appendChild(actions);list.appendChild(row);
+    });
+  }
+  $('clubForm').addEventListener('submit',e=>{
+    e.preventDefault();
+    const id=$('clubId').value.trim(),name=$('clubName').value.trim(),logo=$('clubLogo').value.trim();
+    if(!id||!name){status('أدخل معرّف النادي واسمه.');return;}
+    if(logo&&!/^https?:\/\//i.test(logo)){status('رابط الشعار يجب أن يبدأ بـ https:// أو http://');return;}
+    if(editingClubId===null&&clubs.some(item=>item.id===id)){status('هذا المعرّف موجود بالفعل.');return;}
+    const item={id,name,logo};
+    if(editingClubId!==null){clubs=clubs.map(old=>old.id===editingClubId?item:old);}
+    else clubs.push(item);
+    clubs.sort((a,b)=>a.name.localeCompare(b.name,'ar'));
+    resetClubForm();renderClubs();status('تم تحديث القائمة محليًا. اضغط «حفظ قائمة الأندية» لحفظها في Firebase.');
+  });
+  $('clubCancel').addEventListener('click',resetClubForm);
+  $('saveClubs').addEventListener('click',async()=>{
+    const button=$('saveClubs');button.disabled=true;button.textContent='جارٍ الحفظ…';
+    try{
+      await configRef.set({clubOverrides:clubs,updatedAt:firebase.firestore.FieldValue.serverTimestamp(),updatedBy:auth.currentUser.email},{merge:true});
+      status('تم حفظ قائمة الأندية في Firebase بنجاح.');
+    }catch(error){status(errorText(error));}
+    finally{button.disabled=false;button.textContent='حفظ قائمة الأندية';}
+  });
   async function loadSettings(){
     status('جارٍ تحميل إعدادات التطبيق…');
     const snap=await configRef.get();
@@ -91,7 +154,8 @@
     $('maintenanceMessage').value=typeof data.maintenanceMessage==='string'?data.maintenanceMessage:'التطبيق تحت الصيانة حاليًا. يرجى المحاولة لاحقًا.';
     $('announcementEnabled').checked=data.announcementEnabled===true;
     $('announcementMessage').value=typeof data.announcementMessage==='string'?data.announcementMessage:'';
-    status(snap.exists?'تم تحميل الإعدادات.':'لا يوجد مستند إعدادات بعد؛ يمكنك حفظ الإعدادات لإنشائه.');
+    clubs=Array.isArray(data.clubOverrides)?data.clubOverrides.filter(c=>c&&typeof c.id==='string'&&typeof c.name==='string').map(c=>({id:c.id,name:c.name,logo:typeof c.logo==='string'?c.logo:''})):[];renderClubs();resetClubForm();
+    status(snap.exists?'تم تحميل الإعدادات وقائمة الأندية.':'لا يوجد مستند إعدادات بعد؛ يمكنك حفظ الإعدادات لإنشائه.');
   }
   $('loginForm').addEventListener('submit',async e=>{
     e.preventDefault();status('جارٍ التحقق من بيانات الدخول…');
