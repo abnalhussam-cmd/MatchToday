@@ -1,0 +1,9 @@
+MatchToday PWA installation fix
+
+Replace the existing index.html with this index.html.
+Add manifest.webmanifest at the same project root.
+Add the icons/ folder with icon-192.png and icon-512.png.
+Keep the existing sw.js in the same project root unchanged.
+
+Important: deploy all files together over HTTPS. Do not place manifest.webmanifest
+inside a subfolder unless you also update its URLs and the service-worker scope.
