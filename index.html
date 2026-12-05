@@ -469,7 +469,7 @@
         const firebaseConfig = {apiKey:'AIzaSyD17vsVqjRfSOyDYT3JEhdt-myM3iBwFAU',authDomain:'mydatabeas.firebaseapp.com',projectId:'mydatabeas',storageBucket:'mydatabeas.firebasestorage.app',messagingSenderId:'1016808736623',appId:'1:1016808736623:web:f13a62ce8e6bd3c8038a9a',measurementId:'G-7GF9P4G577'};
         const clubOverridesByKey = {};
         function clubOverrideProvider(source='',espnCode=''){const s=String(source||'').toUpperCase();if(String(espnCode||'').trim()||s==='ESPN')return'espn';if(s.includes('SPORTMONKS'))return'sportmonks';if(s.includes('API-FOOTBALL')||s.includes('APISPORTS')||s.includes('RAPIDAPI'))return'apisports';return'';}
-        function getClubOverride(id='',source='',espnCode=''){const k=clubOverrideProvider(source,espnCode)+':'+String(id||'').trim();return k!==': '?clubOverridesByKey[k]||null:null;}
+        function getClubOverride(id='',source='',espnCode=''){const provider=clubOverrideProvider(source,espnCode),cleanId=String(id||'').trim();return provider&&cleanId?clubOverridesByKey[provider+':'+cleanId]||null:null;}
         async function loadClubOverrides(){try{if(typeof firebase==='undefined'||!firebase.firestore)return;if(!firebase.apps.length)firebase.initializeApp(firebaseConfig);const snap=await firebase.firestore().collection('app_config').doc('main').get();const list=snap.exists&&Array.isArray(snap.data().clubOverrides)?snap.data().clubOverrides:[];list.forEach(c=>{if(c&&['espn','apisports','sportmonks'].includes(c.provider)&&String(c.id||'').trim())clubOverridesByKey[c.provider+':'+String(c.id).trim()]={name:String(c.name||'').trim(),logo:String(c.logo||'').trim()};});}catch(e){console.warn('تعذر تحميل تعديلات الأندية:',e);}}
     </script>
     <script>
