@@ -463,6 +463,15 @@
         <span id="toastText">تم التحديث</span>
     </div>
 
+    <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+    <script>
+        const firebaseConfig = {apiKey:'AIzaSyD17vsVqjRfSOyDYT3JEhdt-myM3iBwFAU',authDomain:'mydatabeas.firebaseapp.com',projectId:'mydatabeas',storageBucket:'mydatabeas.firebasestorage.app',messagingSenderId:'1016808736623',appId:'1:1016808736623:web:f13a62ce8e6bd3c8038a9a',measurementId:'G-7GF9P4G577'};
+        const clubOverridesByKey = {};
+        function clubOverrideProvider(source='',espnCode=''){const s=String(source||'').toUpperCase();if(String(espnCode||'').trim()||s==='ESPN')return'espn';if(s.includes('SPORTMONKS'))return'sportmonks';if(s.includes('API-FOOTBALL')||s.includes('APISPORTS')||s.includes('RAPIDAPI'))return'apisports';return'';}
+        function getClubOverride(id='',source='',espnCode=''){const provider=clubOverrideProvider(source,espnCode),cleanId=String(id||'').trim();return provider&&cleanId?clubOverridesByKey[provider+':'+cleanId]||null:null;}
+        async function loadClubOverrides(){try{if(typeof firebase==='undefined'||!firebase.firestore)return;if(!firebase.apps.length)firebase.initializeApp(firebaseConfig);const snap=await firebase.firestore().collection('app_config').doc('main').get();const list=snap.exists&&Array.isArray(snap.data().clubOverrides)?snap.data().clubOverrides:[];list.forEach(c=>{if(c&&['espn','apisports','sportmonks'].includes(c.provider)&&String(c.id||'').trim())clubOverridesByKey[c.provider+':'+String(c.id).trim()]={name:String(c.name||'').trim(),logo:String(c.logo||'').trim()};});}catch(e){console.warn('تعذر تحميل تعديلات الأندية:',e);}}
+    </script>
     <script>
         let currentDayOffset = 0;
         let isWeekRangeMode = true;
@@ -2847,10 +2856,13 @@
             if (!match || typeof match !== 'object') return match;
             const espnCode = match.espnCode || '';
             const source = match.source || '';
+            const homeOverride=getClubOverride(match.homeId,source,espnCode), awayOverride=getClubOverride(match.awayId,source,espnCode);
             const homeRaw = match.homeTeamRaw || match.homeTeam || '';
             const awayRaw = match.awayTeamRaw || match.awayTeam || '';
-            const resolvedHome = resolveArabicClubName(homeRaw, { teamId: match.homeId || '', espnCode, source }) || match.homeTeam;
-            const resolvedAway = resolveArabicClubName(awayRaw, { teamId: match.awayId || '', espnCode, source }) || match.awayTeam;
+            const resolvedHome = homeOverride?.name || resolveArabicClubName(homeRaw, { teamId: match.homeId || '', espnCode, source }) || match.homeTeam;
+            const resolvedAway = awayOverride?.name || resolveArabicClubName(awayRaw, { teamId: match.awayId || '', espnCode, source }) || match.awayTeam;
+            if(homeOverride?.logo&&isVerifiedOfficialClubCrestUrl(homeOverride.logo))match.homeLogo=homeOverride.logo;
+            if(awayOverride?.logo&&isVerifiedOfficialClubCrestUrl(awayOverride.logo))match.awayLogo=awayOverride.logo;
             if (resolvedHome && resolvedHome !== match.homeTeam) match.homeTeam = resolvedHome;
             if (resolvedAway && resolvedAway !== match.awayTeam) match.awayTeam = resolvedAway;
             if (match.kickoffDate) {
@@ -4141,8 +4153,9 @@
                 (entry.stats || []).forEach(s => { stats[s.name] = s.value ?? s.displayValue; });
                 const id = String(tm.id || '').trim();
                 const nameEn = tm.displayName || tm.name || 'Team';
-                const nameAr = resolveArabicClubName(nameEn, { teamId: id, espnCode, source: 'ESPN' });
-                const rawLogo = extractCompetitorLogo({ team: tm }) || (id ? `https://a.espncdn.com/i/teamlogos/soccer/500/${id}.png` : '');
+                const override=getClubOverride(id,'ESPN',espnCode);
+                const nameAr = override?.name || resolveArabicClubName(nameEn, { teamId: id, espnCode, source: 'ESPN' });
+                const rawLogo = (override?.logo&&isVerifiedOfficialClubCrestUrl(override.logo)?override.logo:'') || extractCompetitorLogo({ team: tm }) || (id ? `https://a.espncdn.com/i/teamlogos/soccer/500/${id}.png` : '');
                 const logo = isVerifiedOfficialClubCrestUrl(rawLogo) ? rawLogo : '';
                 registerClubEntry({ id, nameEn, nameAr, league: espnCode, logo, source: 'ESPN Standings', espnCode });
                 return {
@@ -4164,8 +4177,9 @@
             return entries.map((entry, idx) => {
                 const team = entry.team || {};
                 const nameEn = team.name || 'Team';
-                const nameAr = resolveArabicClubName(nameEn, { teamId: String(team.id || ''), source: 'API-FOOTBALL' });
-                const logo = isVerifiedOfficialClubCrestUrl(team.logo || '') ? String(team.logo || '') : '';
+                const teamId=String(team.id||''), override=getClubOverride(teamId,'API-FOOTBALL','');
+                const nameAr = override?.name || resolveArabicClubName(nameEn, { teamId, source: 'API-FOOTBALL' });
+                const logo = override?.logo&&isVerifiedOfficialClubCrestUrl(override.logo)?override.logo:(isVerifiedOfficialClubCrestUrl(team.logo||'')?String(team.logo||''):'');
                 registerClubEntry({id:String(team.id || ''),nameEn,nameAr,league:match.league,logo,source:'API-FOOTBALL Standings'});
                 return {
                     rank: entry.rank || idx + 1, teamId:String(team.id || ''), teamNameRaw: nameEn, teamName:nameAr, logo,
@@ -4920,10 +4934,11 @@
             });
         }
 
-        function initApp() {
+        async function initApp() {
             loadOfficialLogoCache();
             hydrateCrestsFromIndexedDB();
             seedPredefinedCrestsToCache();
+            await loadClubOverrides();
             scheduleAfricanCrestsIndexing();
             updateDateTabsUI();
             refreshInstallButtonVisibility();
