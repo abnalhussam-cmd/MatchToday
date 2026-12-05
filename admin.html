@@ -52,6 +52,7 @@
       <p class="muted">أضف سجل النادي أو عدّل اسمه وشعاره. تُحفظ هذه السجلات كبيانات إدارية منفصلة، ولن تغيّر أسماء أو شعارات المباريات المعروضة حتى نربطها بواجهة التطبيق في خطوة لاحقة.</p>
       <form id="clubForm">
         <div class="club-form">
+          <label class="field"><span>مصدر المعرّف</span><select id="clubProvider" required style="width:100%;background:#081321;color:#fff;border:1px solid #334155;border-radius:12px;padding:13px;font:inherit"><option value="apisports">API-Football</option><option value="espn">ESPN</option><option value="sportmonks">Sportmonks</option></select></label>
           <label class="field"><span>معرّف النادي (ID)</span><input id="clubId" type="text" required maxlength="80" placeholder="مثال: 123"></label>
           <label class="field"><span>اسم النادي</span><input id="clubName" type="text" required maxlength="100" placeholder="اسم النادي"></label>
           <label class="field wide"><span>رابط شعار النادي (اختياري)</span><input id="clubLogo" type="url" maxlength="1000" placeholder="https://..."></label>
@@ -103,7 +104,7 @@
   let clubs = [];
   let editingClubId = null;
   function resetClubForm(){
-    editingClubId=null;$('clubForm').reset();$('clubId').disabled=false;
+    editingClubId=null;$('clubForm').reset();$('clubId').disabled=false;$('clubProvider').disabled=false;
     $('clubSubmit').textContent='إضافة النادي';$('clubCancel').classList.add('hidden');
   }
   function renderClubs(){
@@ -115,24 +116,25 @@
       if(club.logo){const img=document.createElement('img');img.className='club-logo';img.alt='شعار '+club.name;img.src=club.logo;img.onerror=()=>{img.removeAttribute('src');img.alt='تعذر تحميل الشعار';};row.appendChild(img);}
       const info=document.createElement('div');info.className='club-info';
       const name=document.createElement('strong');name.textContent=club.name;
-      const id=document.createElement('small');id.textContent='ID: '+club.id;
+      const id=document.createElement('small');id.textContent='المصدر: '+({apisports:'API-Football',espn:'ESPN',sportmonks:'Sportmonks'}[club.provider]||'API-Football')+' • ID: '+club.id;
       info.append(name,id);row.appendChild(info);
       const actions=document.createElement('div');actions.className='club-actions';
       const edit=document.createElement('button');edit.type='button';edit.className='secondary';edit.textContent='تعديل';
-      edit.addEventListener('click',()=>{editingClubId=club.id;$('clubId').value=club.id;$('clubId').disabled=true;$('clubName').value=club.name;$('clubLogo').value=club.logo||'';$('clubSubmit').textContent='تحديث النادي';$('clubCancel').classList.remove('hidden');$('clubName').focus();});
+      edit.addEventListener('click',()=>{editingClubId=club.provider+':'+club.id;$('clubProvider').value=club.provider;$('clubProvider').disabled=true;$('clubId').value=club.id;$('clubId').disabled=true;$('clubName').value=club.name;$('clubLogo').value=club.logo||'';$('clubSubmit').textContent='تحديث النادي';$('clubCancel').classList.remove('hidden');$('clubName').focus();});
       const del=document.createElement('button');del.type='button';del.className='danger';del.textContent='حذف';
-      del.addEventListener('click',()=>{clubs=clubs.filter(item=>item.id!==club.id);if(editingClubId===club.id)resetClubForm();renderClubs();});
+      del.addEventListener('click',()=>{clubs=clubs.filter(item=>!(item.provider===club.provider&&item.id===club.id));if(editingClubId===club.provider+':'+club.id)resetClubForm();renderClubs();});
       actions.append(edit,del);row.appendChild(actions);list.appendChild(row);
     });
   }
   $('clubForm').addEventListener('submit',e=>{
     e.preventDefault();
-    const id=$('clubId').value.trim(),name=$('clubName').value.trim(),logo=$('clubLogo').value.trim();
+    const provider=$('clubProvider').value,id=$('clubId').value.trim(),name=$('clubName').value.trim(),logo=$('clubLogo').value.trim();
     if(!id||!name){status('أدخل معرّف النادي واسمه.');return;}
     if(logo&&!/^https?:\/\//i.test(logo)){status('رابط الشعار يجب أن يبدأ بـ https:// أو http://');return;}
-    if(editingClubId===null&&clubs.some(item=>item.id===id)){status('هذا المعرّف موجود بالفعل.');return;}
-    const item={id,name,logo};
-    if(editingClubId!==null){clubs=clubs.map(old=>old.id===editingClubId?item:old);}
+    const key=provider+':'+id;
+    if(editingClubId===null&&clubs.some(item=>item.provider+':'+item.id===key)){status('هذا المعرّف موجود بالفعل لهذا المصدر.');return;}
+    const item={provider,id,name,logo};
+    if(editingClubId!==null){clubs=clubs.map(old=>old.provider+':'+old.id===editingClubId?item:old);}
     else clubs.push(item);
     clubs.sort((a,b)=>a.name.localeCompare(b.name,'ar'));
     resetClubForm();renderClubs();status('تم تحديث القائمة محليًا. اضغط «حفظ قائمة الأندية» لحفظها في Firebase.');
@@ -154,7 +156,7 @@
     $('maintenanceMessage').value=typeof data.maintenanceMessage==='string'?data.maintenanceMessage:'التطبيق تحت الصيانة حاليًا. يرجى المحاولة لاحقًا.';
     $('announcementEnabled').checked=data.announcementEnabled===true;
     $('announcementMessage').value=typeof data.announcementMessage==='string'?data.announcementMessage:'';
-    clubs=Array.isArray(data.clubOverrides)?data.clubOverrides.filter(c=>c&&typeof c.id==='string'&&typeof c.name==='string').map(c=>({id:c.id,name:c.name,logo:typeof c.logo==='string'?c.logo:''})):[];renderClubs();resetClubForm();
+    clubs=Array.isArray(data.clubOverrides)?data.clubOverrides.filter(c=>c&&typeof c.id==='string'&&typeof c.name==='string').map(c=>({provider:['espn','apisports','sportmonks'].includes(c.provider)?c.provider:'apisports',id:c.id,name:c.name,logo:typeof c.logo==='string'?c.logo:''})):[];renderClubs();resetClubForm();
     status(snap.exists?'تم تحميل الإعدادات وقائمة الأندية.':'لا يوجد مستند إعدادات بعد؛ يمكنك حفظ الإعدادات لإنشائه.');
   }
   $('loginForm').addEventListener('submit',async e=>{
