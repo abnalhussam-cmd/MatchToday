@@ -129,7 +129,7 @@
     e.preventDefault();
     const id=$('clubId').value.trim(),name=$('clubName').value.trim(),logo=$('clubLogo').value.trim();
     if(!id||!name){status('أدخل معرّف النادي واسمه.');return;}
-    if(logo&&!/^https?:\\/\\//i.test(logo)){status('رابط الشعار يجب أن يبدأ بـ https:// أو http://');return;}
+    if(logo&&!/^https?:\/\//i.test(logo)){status('رابط الشعار يجب أن يبدأ بـ https:// أو http://');return;}
     if(editingClubId===null&&clubs.some(item=>item.id===id)){status('هذا المعرّف موجود بالفعل.');return;}
     const item={id,name,logo};
     if(editingClubId!==null){clubs=clubs.map(old=>old.id===editingClubId?item:old);}
