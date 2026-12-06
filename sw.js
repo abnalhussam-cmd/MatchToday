@@ -1,4 +1,4 @@
-const CACHE_NAME = 'matchtoday-cache-v6';
+const CACHE_NAME = 'matchtoday-cache-v7';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
