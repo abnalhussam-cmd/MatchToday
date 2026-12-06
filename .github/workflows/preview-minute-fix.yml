@@ -1,0 +1,23 @@
+name: Preview MatchToday minute fix
+
+on:
+  push:
+    branches:
+      - fix-live-minute-validation
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Deploy preview channel to Firebase Hosting
+        uses: FirebaseExtended/action-hosting-deploy@v0
+        with:
+          repoToken: '${{ secrets.GITHUB_TOKEN }}'
+          firebaseServiceAccount: '${{ secrets.MATCHTODAY }}'
+          channelId: minute-fix-preview
+          expires: 7d
+          projectId: mydatabeas
+          target: matchtoday-koora
