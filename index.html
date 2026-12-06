@@ -3802,12 +3802,16 @@
             if (!match || match.statusCategory !== 'live') return match?.statusText || '';
             const code = String(match.statusCode || '').toUpperCase();
             const paused = ['HT', 'BT', 'P', 'SUSP', 'INT'].includes(code) || /half.?time|halftime|break|suspend|delay|penalt/i.test(code);
-            const base = Math.max(0, Number(match.liveClockBaseMinute ?? match.elapsed ?? 0) || 0);
+            if (paused) return match.statusText || 'استراحة';
+            const rawBase = Number(match.liveClockBaseMinute ?? match.elapsed ?? 0);
+            // بعض مصادر البيانات قد ترسل قيمة غير صالحة مثل 371؛ لا تعرضها كدقيقة مباراة.
+            if (!Number.isFinite(rawBase) || rawBase < 0 || rawBase > 130) return 'مباشر';
+            const base = rawBase;
             const anchor = Number(match.liveClockAnchorAt || now);
             const extra = Number(match.extra || 0);
             const minutesSinceSync = (!paused && Number.isFinite(anchor) && now > anchor) ? Math.floor((now - anchor) / 60000) : 0;
             const minute = base + minutesSinceSync;
-            if (paused) return match.statusText || 'استراحة';
+            if (minute > 130) return 'مباشر';
             return `مباشر • ${minute}${extra ? '+' + extra : ''}′`;
         }
 
