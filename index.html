@@ -2594,12 +2594,12 @@
 
             if (!matchesByDay[apiDateStr]) {
                 try {
-                    const saved = localStorage.getItem(`matchtoday_day_cache_v3_${apiDateStr}`);
+                    const saved = localStorage.getItem(`matchtoday_day_cache_v2_${apiDateStr}`);
                     if (saved) {
                         const parsedSaved = JSON.parse(saved);
                         if (Array.isArray(parsedSaved)) {
                             matchesByDay[apiDateStr] = parsedSaved.map(normalizeMatchForLocalDate).filter(m => m && getMatchIsoDateAden(m) === formatIsoDate(dateObj));
-                            const savedAt = Number(localStorage.getItem(`matchtoday_day_cache_v3_at_${apiDateStr}`) || 0);
+                            const savedAt = Number(localStorage.getItem(`matchtoday_day_cache_v2_at_${apiDateStr}`) || 0);
                             if (Number.isFinite(savedAt) && savedAt > 0) dayCacheMeta[apiDateStr] = savedAt;
                         }
                     }
@@ -2616,9 +2616,12 @@
             if (inflightDayRequests[apiDateStr]) return inflightDayRequests[apiDateStr];
 
             const promise = (async () => {
-                // API-Football is the sole primary fixtures source for the selected
-                // Asia/Aden date. U17 enrichment remains optional and loads in background.
-                // A longer timeout allows the secure proxy to finish its paginated response.
+                // Bounded economy-mode policy for ONE selected Asia/Aden date:
+                // * one AllSportsApi fixtures call;
+                // * one API-Football date call;
+                // * optional U17 league lookup (once / 12h) and one U17 date call,
+                //   loaded in the background so it cannot hold the screen;
+                // * at most one direct ESPN request, only when EPL is missing.
                 const dateParts = apiDateStr.match(/^(\d{4})(\d{2})(\d{2})$/);
                 const day = dateParts ? Number(dateParts[3]) : dateObj.getDate();
                 const month = dateParts ? Number(dateParts[2]) : dateObj.getMonth() + 1;
@@ -2630,13 +2633,19 @@
                     return [];
                 });
 
-                const apiSportsMatches = await fetchApiFootballMatchesForDate(selectedIsoDate, 30000);
+                const [allSportsMatches, apiSportsMatches] = await Promise.all([
+                    (async () => {
+                        const data = await fetchAllSportsApiJson(`/api/matches/${day}/${month}/${year}`, 9000);
+                        return extractAllSportsEvents(data).map(parseAllSportsMatch).filter(Boolean);
+                    })(),
+                    fetchApiFootballMatchesForDate(selectedIsoDate, 9000)
+                ]);
 
                 const normalizeForRequestedDate = rows => mergeDualProviderMatches(rows)
                     .map(normalizeMatchForLocalDate)
                     .filter(match => match && getMatchIsoDateAden(match) === selectedIsoDate)
                     .sort((a, b) => a.kickoffDate - b.kickoffDate);
-                let collected = normalizeForRequestedDate(apiSportsMatches);
+                let collected = normalizeForRequestedDate([...allSportsMatches, ...apiSportsMatches]);
                 const isSelectedDatePremierLeague = match =>
                     (match.espnCode === 'eng.1' || String(match.apiSportsLeagueId || '') === '39' || match.league === 'الدوري الإنجليزي الممتاز') &&
                     getMatchIsoDateAden(match) === selectedIsoDate;
@@ -2653,8 +2662,8 @@
                 matchesByDay[apiDateStr] = collected;
                 dayCacheMeta[apiDateStr] = Date.now();
                 try {
-                    localStorage.setItem(`matchtoday_day_cache_v3_${apiDateStr}`, JSON.stringify(collected));
-                    localStorage.setItem(`matchtoday_day_cache_v3_at_${apiDateStr}`, String(dayCacheMeta[apiDateStr]));
+                    localStorage.setItem(`matchtoday_day_cache_v2_${apiDateStr}`, JSON.stringify(collected));
+                    localStorage.setItem(`matchtoday_day_cache_v2_at_${apiDateStr}`, String(dayCacheMeta[apiDateStr]));
                 } catch (e) {}
                 saveOfficialLogoCache();
 
@@ -2666,8 +2675,8 @@
                     matchesByDay[apiDateStr] = enriched;
                     dayCacheMeta[apiDateStr] = Date.now();
                     try {
-                        localStorage.setItem(`matchtoday_day_cache_v3_${apiDateStr}`, JSON.stringify(enriched));
-                        localStorage.setItem(`matchtoday_day_cache_v3_at_${apiDateStr}`, String(dayCacheMeta[apiDateStr]));
+                        localStorage.setItem(`matchtoday_day_cache_v2_${apiDateStr}`, JSON.stringify(enriched));
+                        localStorage.setItem(`matchtoday_day_cache_v2_at_${apiDateStr}`, String(dayCacheMeta[apiDateStr]));
                     } catch (e) {}
                     saveOfficialLogoCache();
                     if (formatApiDate(getDateForOffset(currentDayOffset)) === apiDateStr) {
@@ -2696,8 +2705,8 @@
             if (safeRows.length !== storedRows.length) {
                 matchesByDay[key] = safeRows;
                 try {
-                    localStorage.setItem(`matchtoday_day_cache_v3_${key}`, JSON.stringify(safeRows));
-                    if (dayCacheMeta[key]) localStorage.setItem(`matchtoday_day_cache_v3_at_${key}`, String(dayCacheMeta[key]));
+                    localStorage.setItem(`matchtoday_day_cache_v2_${key}`, JSON.stringify(safeRows));
+                    if (dayCacheMeta[key]) localStorage.setItem(`matchtoday_day_cache_v2_at_${key}`, String(dayCacheMeta[key]));
                 } catch (e) {}
             }
             return safeRows;
@@ -2711,13 +2720,13 @@
                 const key = formatApiDate(getDateForOffset(offset));
                 if (Array.isArray(matchesByDay[key]) && matchesByDay[key].length) return;
                 try {
-                    const saved = localStorage.getItem(`matchtoday_day_cache_v3_${key}`);
+                    const saved = localStorage.getItem(`matchtoday_day_cache_v2_${key}`);
                     if (!saved) return;
                     const parsed = JSON.parse(saved);
                     if (Array.isArray(parsed)) {
                         const selectedIso = formatIsoDate(getDateForOffset(offset));
                         matchesByDay[key] = parsed.map(normalizeMatchForLocalDate).filter(m => m && getMatchIsoDateAden(m) === selectedIso);
-                        const savedAt = Number(localStorage.getItem(`matchtoday_day_cache_v3_at_${key}`) || 0);
+                        const savedAt = Number(localStorage.getItem(`matchtoday_day_cache_v2_at_${key}`) || 0);
                         if (Number.isFinite(savedAt) && savedAt > 0) dayCacheMeta[key] = savedAt;
                     }
                 } catch (e) { /* Ignore damaged or unavailable local cache. */ }
